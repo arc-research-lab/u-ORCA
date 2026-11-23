@@ -119,11 +119,13 @@ def _stage_options(shapes, stage, A_limit, B_limit, datatype="int8", *, mlp_A=No
 # padded ones), and the shapes are then padded minimally to fit the tiles.
 #
 # Note: in this approach, neither the padded dimensions, nor the A and/or B
-# parameters, are constrained to powers of two, while still satisfying
-# all hardware requirements.
+# parameters, are constrained to powers of two. In principle, all hardware
+# constraints are satisfied, but the implementation would require more work
+# in reading the data from cascade correctly. This is not yet supported in
+# practice, so the "full" mode is currently only for exploratory purposes.
 #
-# This mode gives mapping solutions that are by construction equal or better
-# than the "power" mode (where padding to powers of two is performed first),
+# This "full" mode gives mapping solutions that are by construction equal or
+# better than the "power" mode (where padding to powers of two is performed first),
 # but the search time can be longer because more options are tried.
 # ---------------------------------------------------------------------------
 
@@ -143,7 +145,7 @@ def _round_up(value: int, base: int) -> int:
 
 def _tile_K(profile, stage: str, index: int) -> int:
     """
-    Granularity of the per-tile (i.e. per-AIE) K width K/B.
+    Granularity of the per-AIE K width K/B.
     This is usually just BK, but can be 2*BK in some cases (namely for all layers
     that get their input over cascade, i.e. all layers except the input layer,
     and depending on the data type), because of the minimum read volume from
@@ -211,8 +213,13 @@ def _chain_search(shapes, stages, M_of, A_of, B_limit, datatype):
 
     # initialize states
     # note: each state consists of a key -> value mapping, where the key is:
-    #       (total B up to and including layer i, B of layer i)
-    #       and the value is:
+    #       (total B up to and including layer i, B of layer i).
+    #       the total B is part of the key so that the cheapest state per total B
+    #       can be stored, rather than just the cheapest one; this is needed to respect
+    #       the B_limit constraint.
+    #       the B of this layer is part of the key so that the cost of this layer
+    #       can still be evaluated in the next step (because it depends on B of layer i+1).
+    #       the value in the map is of the form:
     #       (cost of layers up to i-1, layer configs up to i-1).
     #       the cost and layers are only determined up to i-1, because the full cost
     #       of layer i can only be determined once the padding is known, and this
